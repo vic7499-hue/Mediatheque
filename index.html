@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ma médiathèque</title>
+<style>
+:root{--bg:#eef1f6;--card:#fff;--ink:#17213a;--mute:#59647c;--acc:#2743a6;--loan:#a4480f;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#121828;--card:#1d2540;--ink:#eef1fa;--mute:#a7b0c8;--acc:#8ea6ff;--loan:#ffb37a}}
+body{margin:0 auto;max-width:640px;padding:16px;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+h1{font:700 1.7rem Georgia,serif}
+input,select,button,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--mute);border-radius:6px;padding:10px;box-sizing:border-box;max-width:100%}
+input,textarea{width:100%}
+button{cursor:pointer;border-color:var(--acc);color:var(--acc)}
+.row{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap}
+.row>input{flex:1;width:auto;min-width:0}
+.item{display:flex;gap:12px;background:var(--card);padding:10px;margin:8px 0;border-left:6px solid var(--acc)}
+.item.out{border-color:var(--loan)}
+.item img{width:56px;height:82px;object-fit:cover}
+.item div{flex:1;min-width:0}
+small{color:var(--mute);display:block}
+.out small b{color:var(--loan)}
+dialog{background:var(--bg);color:var(--ink);border:0;width:min(94vw,560px);border-radius:10px}
+label{display:block;margin-top:8px}
+</style>
+</head>
+<body>
+<h1>Ma médiathèque</h1>
+
+<div class="row">
+<select id="type"><option>Livre</option><option>Manga</option><option>BD</option><option>Comics</option><option>Série</option><option>Jeu vidéo</option></select>
+<input id="q" placeholder="Titre ou ISBN">
+<button id="find">Chercher en ligne</button>
+<button id="manual">Saisir à la main</button>
+</div>
+<div id="results" aria-live="polite"></div>
+
+<h2 id="count"></h2>
+<div class="row"><input id="filter" placeholder="Filtrer : titre, type, auteur, personne"></div>
+<div id="list"></div>
+
+<div class="row"><button id="save">Sauvegarder</button><label>Restaurer une sauvegarde <input type="file" id="load" accept=".json"></label></div>
+<details><summary>Clés pour les recherches</summary>
+<label>Clé RAWG (nécessaire pour les jeux)<input id="rawg"></label>
+<label>Clé Google Books (facultative)<input id="gkey"></label>
+</details>
+
+<dialog id="dlg">
+<label>Titre<input id="f_title"></label>
+<label>Type<input id="f_type"></label>
+<label>Auteur, studio ou chaîne<input id="f_author"></label>
+<label>Année<input id="f_year"></label>
+<label>Tomes ou saisons possédés<input id="f_vol"></label>
+<label>Prêté ou envoyé à<input id="f_to"></label>
+<label>Date du prêt ou de l’envoi<input type="date" id="f_date"></label>
+<label>Résumé<textarea id="f_desc" rows="4"></textarea></label>
+<div class="row"><button id="ok">Enregistrer</button><button id="cancel">Annuler</button><button id="del">Supprimer</button></div>
+</dialog>
+
+<script>
+const $=id=>document.getElementById(id);
+const F=['title','type','author','year','vol','to','date','desc'];
+let items=[],cur;
+const read=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const write=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){alert('Enregistrement impossible sur ce navigateur.')}};
+try{items=JSON.parse(read('media'))||[]}catch(e){}
+for(const k of['rawg','gkey']){$(k).value=read(k)||'';$(k).onchange=()=>write(k,$(k).value.trim())}
+
+const el=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e};
+function card(m,label,action){
+  const d=el('div');d.className='item'+(m.to?' out':'');
+  if(m.img){const i=el('img');i.src=m.img;i.alt='';d.append(i)}
+  const t=el('div');t.append(el('strong',m.title),el('small',[m.type,m.author,m.year,m.vol&&'Possédés : '+m.vol].filter(Boolean).join(', ')));
+  if(m.to){const s=el('small');s.append(el('b','Chez '+m.to+(m.date?' depuis le '+m.date.split('-').reverse().join('/'):'')));t.append(s)}
+  const b=el('button',label);b.onclick=action;t.append(b);d.append(t);return d;
+}
+function render(){
+  const f=$('filter').value.toLowerCase();
+  const shown=items.filter(m=>[m.title,m.type,m.author,m.to].join(' ').toLowerCase().includes(f));
+  $('count').textContent=items.length?'Ma collection ('+items.length+')':'Ajoute ta première œuvre ci-dessus';
+  $('list').replaceChildren(...shown.map(m=>card(m,'Modifier',()=>edit(m))));
+}
+function edit(m){cur=m;F.forEach(k=>$('f_'+k).value=m[k]||'');$('del').hidden=!items.includes(m);$('dlg').showModal()}
+
+async function get(url){const r=await fetch(url);if(!r.ok)throw Error(r.status);return r.json()}
+const year=s=>String(s||'').slice(0,4);
+const strip=h=>new DOMParser().parseFromString(h||'','text/html').body.textContent;
+async function search(q,type){
+  const e=encodeURIComponent(q);
+  if(type==='Série')return (await get('https://api.tvmaze.com/search/shows?q='+e)).map(({show:s})=>({title:s.name,author:(s.network||s.webChannel||{}).name,year:year(s.premiered),img:s.image&&s.image.medium.replace('http:','https:'),desc:strip(s.summary)}));
+  if(type==='Jeu vidéo'){
+    const k=$('rawg').value.trim();if(!k)throw Error('rawg');
+    return (await get('https://api.rawg.io/api/games?page_size=8&search='+e+'&key='+encodeURIComponent(k))).results.map(g=>({title:g.name,year:year(g.released),img:g.background_image}));
+  }
+  const isbn=q.replace(/[- ]/g,''),isI=/^(\d{13}|\d{9}[\dXx])$/.test(isbn);
+  try{
+    const k=$('gkey').value.trim();
+    const j=await get('https://www.googleapis.com/books/v1/volumes?maxResults=8&q='+(isI?'isbn:'+isbn:e)+(k?'&key='+encodeURIComponent(k):''));
+    if(j.items)return j.items.map(({volumeInfo:v})=>({title:v.title+(v.subtitle?' : '+v.subtitle:''),author:(v.authors||[]).join(' & '),year:year(v.publishedDate),img:v.imageLinks&&v.imageLinks.thumbnail.replace('http:','https:'),desc:v.description}));
+  }catch(err){}
+  const o=await get('https://openlibrary.org/search.json?limit=8&'+(isI?'isbn='+isbn:'q='+e));
+  return o.docs.map(b=>({title:b.title,author:(b.author_name||[]).join(' & '),year:b.first_publish_year,img:b.cover_i&&'https://covers.openlibrary.org/b/id/'+b.cover_i+'-M.jpg'}));
+}
+$('find').onclick=async()=>{
+  const q=$('q').value.trim(),type=$('type').value,out=$('results');
+  if(!q){out.textContent='Écris d’abord un titre.';return}
+  out.textContent='Recherche en cours';
+  try{
+    const r=await search(q,type);
+    out.replaceChildren(...r.map(m=>card({...m,type},'Choisir',()=>{out.replaceChildren();edit({...m,type})})));
+    if(!r.length)out.textContent='Aucun résultat. Essaie un autre titre ou saisis la fiche à la main.';
+  }catch(err){out.textContent=err.message==='rawg'?'Ajoute ta clé RAWG en bas de la page.':'La recherche a échoué. Vérifie ta connexion ou ta clé, ou saisis à la main.'}
+};
+$('manual').onclick=()=>edit({title:$('q').value,type:$('type').value});
+$('ok').onclick=()=>{
+  if(!$('f_title').value.trim()){$('f_title').focus();return}
+  F.forEach(k=>cur[k]=$('f_'+k).value.trim());
+  if(!items.includes(cur))items.unshift(cur);
+  write('media',JSON.stringify(items));$('dlg').close();render();
+};
+$('cancel').onclick=()=>$('dlg').close();
+$('del').onclick=()=>{
+  if($('del').textContent==='Supprimer'){$('del').textContent='Confirmer la suppression';return}
+  items=items.filter(m=>m!==cur);write('media',JSON.stringify(items));$('dlg').close();render();
+};
+$('dlg').onclose=()=>$('del').textContent='Supprimer';
+$('filter').oninput=render;
+$('save').onclick=()=>{const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(items)],{type:'application/json'}));a.download='mediatheque.json';a.click()};
+$('load').onchange=async e=>{
+  try{const d=JSON.parse(await e.target.files[0].text());if(!Array.isArray(d))throw 0;items=d;write('media',JSON.stringify(items));render()}
+  catch(err){alert('Ce fichier n’est pas une sauvegarde valide.')}
+};
+render();
+</script>
+</body>
+</html>
