@@ -69,7 +69,7 @@ for(const k of['rawg','gkey']){$(k).value=read(k)||'';$(k).onchange=()=>write(k,
 const el=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e};
 function card(m,label,action){
   const d=el('div');d.className='item'+(m.to?' out':'');
-  if(m.img){const i=el('img');i.src=m.img;i.alt='';d.append(i)}
+  if(m.img){const i=el('img');i.src=m.img;i.alt='';i.onerror=()=>i.remove();d.append(i)}
   const t=el('div');t.append(el('strong',m.title),el('small',[m.type,m.author,m.year,m.vol&&'Possédés : '+m.vol].filter(Boolean).join(', ')));
   if(m.to){const s=el('small');s.append(el('b','Chez '+m.to+(m.date?' depuis le '+m.date.split('-').reverse().join('/'):'')));t.append(s)}
   const b=el('button',label);b.onclick=action;t.append(b);d.append(t);return d;
@@ -93,6 +93,15 @@ async function search(q,type){
     return (await get('https://api.rawg.io/api/games?page_size=8&search='+e+'&key='+encodeURIComponent(k))).results.map(g=>({title:g.name,year:year(g.released),img:g.background_image}));
   }
   const isbn=q.replace(/[- ]/g,''),isI=/^(\d{13}|\d{9}[\dXx])$/.test(isbn);
+  if(isI)try{
+    const r=await fetch('https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve&recordSchema=dublincore&maximumRecords=8&query='+encodeURIComponent('bib.fuzzyISBN all "'+isbn+'"'));
+    const x=new DOMParser().parseFromString(await r.text(),'text/xml');
+    const found=[...x.getElementsByTagNameNS('*','dc')].map(n=>{
+      const all=t=>[...n.getElementsByTagNameNS('*',t)].map(c=>c.textContent);
+      return{title:(all('title')[0]||'').split(' / ')[0],author:all('creator').map(a=>a.split(' (')[0]).join(' & '),year:year(all('date')[0]),img:'https://covers.openlibrary.org/b/isbn/'+isbn+'-M.jpg?default=false'};
+    }).filter(m=>m.title);
+    if(found.length)return found;
+  }catch(err){}
   try{
     const k=$('gkey').value.trim();
     const j=await get('https://www.googleapis.com/books/v1/volumes?maxResults=8&q='+(isI?'isbn:'+isbn:e)+(k?'&key='+encodeURIComponent(k):''));
