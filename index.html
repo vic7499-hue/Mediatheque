@@ -49,6 +49,7 @@ label{display:block;margin-top:8px}
 
 <dialog id="dlg">
 <img id="cover" alt="Couverture">
+<label>Prendre une photo ou choisir une image de la couverture<input type="file" id="photo" accept="image/*"></label>
 <div class="row"><button id="fill">Compléter automatiquement</button><small id="status"></small></div>
 <label>Titre<input id="f_title"></label>
 <label>Type<input id="f_type"></label>
@@ -86,7 +87,7 @@ function render(){
   $('count').textContent=items.length?'Ma collection ('+items.length+')':'Ajoute ta première œuvre ci-dessus';
   $('list').replaceChildren(...shown.map(m=>card(m,'Voir la fiche',()=>edit(m))));
 }
-function edit(m){cur=m;F.forEach(k=>$('f_'+k).value=m[k]||'');$('del').hidden=!items.includes(m);$('status').textContent='';showCover();$('dlg').showModal();if(!items.includes(m))fill()}
+function edit(m){cur=m;F.forEach(k=>$('f_'+k).value=m[k]||'');$('del').hidden=!items.includes(m);$('status').textContent='';$('photo').value='';showCover();$('dlg').showModal();if(!items.includes(m))fill()}
 function showCover(){const u=$('f_img').value;$('cover').hidden=!u;if(u)$('cover').src=u}
 $('cover').onerror=()=>$('cover').hidden=true;
 $('f_img').onchange=showCover;
@@ -138,6 +139,18 @@ async function fill(){
   $('status').textContent=$('f_recap').value?'Vérifie que les textes correspondent bien à l’œuvre.':'Aucun résumé complet trouvé, tu peux écrire le tien.';
 }
 $('fill').onclick=fill;
+$('photo').onchange=e=>{
+  const file=e.target.files[0];if(!file)return;
+  const url=URL.createObjectURL(file),i=new Image();
+  i.onload=()=>{
+    const c=document.createElement('canvas'),r=Math.min(1,300/i.width,450/i.height);
+    c.width=Math.round(i.width*r);c.height=Math.round(i.height*r);
+    c.getContext('2d').drawImage(i,0,0,c.width,c.height);
+    $('f_img').value=c.toDataURL('image/jpeg',0.7);URL.revokeObjectURL(url);showCover();
+  };
+  i.onerror=()=>$('status').textContent='Cette image ne peut pas être lue.';
+  i.src=url;
+};
 
 async function get(url){const r=await fetch(url);if(!r.ok)throw Error(r.status);return r.json()}
 const year=s=>String(s||'').slice(0,4);
