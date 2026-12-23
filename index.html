@@ -105,11 +105,14 @@ async function wiki(title,type){
   for(let i=1;i<parts.length;i+=2)if(/synopsis|résumé|intrigue|histoire|scénario|trame/i.test(parts[i])){recap=parts[i+1].replace(/^=+ (.+?) =+$/gm,'$1').trim();break}
   return{intro:parts[0].trim(),recap,img:p.thumbnail&&p.thumbnail.source};
 }
+const loads=u=>new Promise(ok=>{const i=new Image();i.onload=()=>ok(true);i.onerror=()=>ok(false);i.src=u});
 async function fill(){
   const m=cur,title=$('f_title').value.trim(),type=$('f_type').value;
   if(!title)return;
   const set=(k,v)=>{if(v&&cur===m&&!$('f_'+k).value.trim())$('f_'+k).value=v};
   $('status').textContent='Recherche des informations';
+  const old=$('f_img').value;
+  if(old&&!await loads(old)&&cur===m)$('f_img').value='';
   try{
     if(type==='Jeu vidéo'&&m.rid&&$('rawg').value.trim())set('desc',(await get('https://api.rawg.io/api/games/'+m.rid+'?key='+encodeURIComponent($('rawg').value.trim()))).description_raw);
   }catch(e){}
@@ -123,6 +126,13 @@ async function fill(){
     }
   }catch(e){}
   try{const w=await wiki(title,type);set('desc',w.intro);set('recap',w.recap);set('img',w.img)}catch(e){}
+  try{
+    if(type!=='Série'&&type!=='Jeu vidéo'&&!$('f_img').value){
+      const o=await get('https://openlibrary.org/search.json?limit=10&q='+encodeURIComponent(title));
+      const b=o.docs.find(b=>b.cover_i&&norm(b.title)===norm(title));
+      if(b)set('img','https://covers.openlibrary.org/b/id/'+b.cover_i+'-M.jpg');
+    }
+  }catch(e){}
   if(cur!==m)return;
   showCover();
   $('status').textContent=$('f_recap').value?'Vérifie que les textes correspondent bien à l’œuvre.':'Aucun résumé complet trouvé, tu peux écrire le tien.';
