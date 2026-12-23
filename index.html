@@ -16,12 +16,14 @@ button{cursor:pointer;border-color:var(--acc);color:var(--acc)}
 .row>input{flex:1;width:auto;min-width:0}
 .item{display:flex;gap:12px;background:var(--card);padding:10px;margin:8px 0;border-left:6px solid var(--acc)}
 .item.out{border-color:var(--loan)}
-.item img{width:56px;height:82px;object-fit:cover}
+.item img{width:80px;height:118px;object-fit:cover}
 .item div{flex:1;min-width:0}
 small{color:var(--mute);display:block}
 .out small b{color:var(--loan)}
 dialog{background:var(--bg);color:var(--ink);border:0;width:min(94vw,560px);border-radius:10px}
 label{display:block;margin-top:8px}
+#cover{display:block;max-width:60%;max-height:300px;margin:auto}
+#cover[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -46,6 +48,8 @@ label{display:block;margin-top:8px}
 </details>
 
 <dialog id="dlg">
+<img id="cover" alt="Couverture">
+<div class="row"><button id="fill">Compléter automatiquement</button><small id="status"></small></div>
 <label>Titre<input id="f_title"></label>
 <label>Type<input id="f_type"></label>
 <label>Auteur, studio ou chaîne<input id="f_author"></label>
@@ -53,13 +57,15 @@ label{display:block;margin-top:8px}
 <label>Tomes ou saisons possédés<input id="f_vol"></label>
 <label>Prêté ou envoyé à<input id="f_to"></label>
 <label>Date du prêt ou de l’envoi<input type="date" id="f_date"></label>
-<label>Résumé<textarea id="f_desc" rows="4"></textarea></label>
+<label>Synopsis<textarea id="f_desc" rows="5"></textarea></label>
+<label>Résumé complet (peut révéler la fin)<textarea id="f_recap" rows="8"></textarea></label>
+<label>Adresse de l’image de couverture<input id="f_img"></label>
 <div class="row"><button id="ok">Enregistrer</button><button id="cancel">Annuler</button><button id="del">Supprimer</button></div>
 </dialog>
 
 <script>
 const $=id=>document.getElementById(id);
-const F=['title','type','author','year','vol','to','date','desc'];
+const F=['title','type','author','year','vol','to','date','desc','recap','img'];
 let items=[],cur;
 const read=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const write=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){alert('Enregistrement impossible sur ce navigateur.')}};
@@ -78,9 +84,50 @@ function render(){
   const f=$('filter').value.toLowerCase();
   const shown=items.filter(m=>[m.title,m.type,m.author,m.to].join(' ').toLowerCase().includes(f));
   $('count').textContent=items.length?'Ma collection ('+items.length+')':'Ajoute ta première œuvre ci-dessus';
-  $('list').replaceChildren(...shown.map(m=>card(m,'Modifier',()=>edit(m))));
+  $('list').replaceChildren(...shown.map(m=>card(m,'Voir la fiche',()=>edit(m))));
 }
-function edit(m){cur=m;F.forEach(k=>$('f_'+k).value=m[k]||'');$('del').hidden=!items.includes(m);$('dlg').showModal()}
+function edit(m){cur=m;F.forEach(k=>$('f_'+k).value=m[k]||'');$('del').hidden=!items.includes(m);$('status').textContent='';showCover();$('dlg').showModal();if(!items.includes(m))fill()}
+function showCover(){const u=$('f_img').value;$('cover').hidden=!u;if(u)$('cover').src=u}
+$('cover').onerror=()=>$('cover').hidden=true;
+$('f_img').onchange=showCover;
+
+const norm=t=>String(t||'').split(/ [:(]|, tome| - tome| tome /i)[0].normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+async function wiki(title,type){
+  const word={'Série':'série télévisée','Jeu vidéo':'jeu vidéo','Manga':'manga','BD':'bande dessinée','Comics':'comics','Livre':'roman'}[type]||'';
+  const base=title.split(/ : |, tome| - tome| tome /i)[0];
+  const j=await get('https://fr.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=5&gsrsearch='+encodeURIComponent(base+' '+word));
+  const hit=Object.values((j.query||{}).pages||{}).sort((a,b)=>a.index-b.index).find(p=>norm(p.title)===norm(title));
+  if(!hit)return{};
+  const d=await get('https://fr.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=extracts|pageimages&explaintext=1&piprop=thumbnail&pithumbsize=400&pilicense=any&pageids='+hit.pageid);
+  const p=d.query.pages[hit.pageid],text=p.extract||'';
+  const parts=text.split(/^== (.+?) ==$/m);
+  let recap='';
+  for(let i=1;i<parts.length;i+=2)if(/synopsis|résumé|intrigue|histoire|scénario|trame/i.test(parts[i])){recap=parts[i+1].replace(/^=+ (.+?) =+$/gm,'$1').trim();break}
+  return{intro:parts[0].trim(),recap,img:p.thumbnail&&p.thumbnail.source};
+}
+async function fill(){
+  const m=cur,title=$('f_title').value.trim(),type=$('f_type').value;
+  if(!title)return;
+  const set=(k,v)=>{if(v&&cur===m&&!$('f_'+k).value.trim())$('f_'+k).value=v};
+  $('status').textContent='Recherche des informations';
+  try{
+    if(type==='Jeu vidéo'&&m.rid&&$('rawg').value.trim())set('desc',(await get('https://api.rawg.io/api/games/'+m.rid+'?key='+encodeURIComponent($('rawg').value.trim()))).description_raw);
+  }catch(e){}
+  try{
+    if(type!=='Série'&&type!=='Jeu vidéo'&&(!$('f_desc').value||!$('f_img').value)){
+      const k=$('gkey').value.trim();
+      const j=await get('https://www.googleapis.com/books/v1/volumes?maxResults=5&q='+encodeURIComponent('intitle:'+title)+(k?'&key='+encodeURIComponent(k):''));
+      const v=(j.items||[]).map(i=>i.volumeInfo).filter(v=>norm(v.title)===norm(title));
+      set('desc',(v.find(x=>x.description)||{}).description);
+      const c=v.find(x=>x.imageLinks);if(c)set('img',c.imageLinks.thumbnail.replace('http:','https:'));
+    }
+  }catch(e){}
+  try{const w=await wiki(title,type);set('desc',w.intro);set('recap',w.recap);set('img',w.img)}catch(e){}
+  if(cur!==m)return;
+  showCover();
+  $('status').textContent=$('f_recap').value?'Vérifie que les textes correspondent bien à l’œuvre.':'Aucun résumé complet trouvé, tu peux écrire le tien.';
+}
+$('fill').onclick=fill;
 
 async function get(url){const r=await fetch(url);if(!r.ok)throw Error(r.status);return r.json()}
 const year=s=>String(s||'').slice(0,4);
@@ -90,7 +137,7 @@ async function search(q,type){
   if(type==='Série')return (await get('https://api.tvmaze.com/search/shows?q='+e)).map(({show:s})=>({title:s.name,author:(s.network||s.webChannel||{}).name,year:year(s.premiered),img:s.image&&s.image.medium.replace('http:','https:'),desc:strip(s.summary)}));
   if(type==='Jeu vidéo'){
     const k=$('rawg').value.trim();if(!k)throw Error('rawg');
-    return (await get('https://api.rawg.io/api/games?page_size=8&search='+e+'&key='+encodeURIComponent(k))).results.map(g=>({title:g.name,year:year(g.released),img:g.background_image}));
+    return (await get('https://api.rawg.io/api/games?page_size=8&search='+e+'&key='+encodeURIComponent(k))).results.map(g=>({rid:g.id,title:g.name,year:year(g.released),img:g.background_image}));
   }
   const isbn=q.replace(/[- ]/g,''),isI=/^(\d{13}|\d{9}[\dXx])$/.test(isbn);
   if(isI)try{
